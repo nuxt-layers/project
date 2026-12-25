@@ -19,7 +19,7 @@ Work within the authorised scope; preserve unrelated work and report evidence, l
 
 **Implementation responsibilities.** Implement every export, type, operation, route, permission, setting, error, event, limit and screen in the contract; database migrations for the `project` schema; the test substitute; report and search sources; `en-GB` messages and help for every help context; lifecycle and maintenance handlers.
 
-**Public contract obligations.** Change CONTRACT.md, capability.json, infrastructure-requirements.json and CHANGELOG.md in the same pull request as any public change. A change of responsibility, permission, dependency or meaning is made in the conceptual design first and approved. Keep the *UUID Generator dependency binding* and *Process outcome consumption* sections compatible. An open item in §11.5 of the contract is closed only by a published provider contract, never by guessing its shape.
+**Public contract obligations.** Change CONTRACT.md, capability.json, infrastructure-requirements.json and CHANGELOG.md in the same pull request as any public change. A change of responsibility, permission, dependency or meaning is made in the conceptual design first and approved. Keep the *UUID Generator dependency binding* and *Process outcome consumption* sections compatible. An item in §11.5 of the contract is closed only by the owning artefact's published contract, never by guessing its shape.
 
 **Conventions.** TypeScript in strict mode; British English; error codes `project.<subject>.<reason>`; permissions and settings exactly as named in the contract; toolchain versions from toolchain.json. Fakes and substitutes are refused in operational configuration.
 

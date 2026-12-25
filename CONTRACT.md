@@ -21,7 +21,7 @@ The words *must*, *must not* and *may* state requirements. Everything here is a 
 | Import | Runs | Gives |
 |---|---|---|
 | `@nuxt-layers/project` | Nuxt layer | HTTP routes; pages and components when the GUI is enabled; `provideProject`, `useProject` |
-| `@nuxt-layers/project/server` | Server | `composeProject`, `createProjectHttpHandler`, `projectSettingDeclarations`, `projectPermissions` |
+| `@nuxt-layers/project/server` | Server | `composeProject`, `createProjectHttpHandler`, `createProjectProcedureSource`, `projectSettingDeclarations`, `projectPermissions` |
 | `@nuxt-layers/project/contracts` | Any | Every type in this document, `PROJECT_ERRORS`, `PROJECT_LIMITS`. No framework import |
 | `@nuxt-layers/project/client` | Any | `createProjectClient` |
 | `@nuxt-layers/project/migrate` | Deployment only | `migrateProject` |
@@ -68,6 +68,32 @@ export default defineNuxtConfig({
 | Headless, Nuxt host | The layer with `project.gui: false`; UI and Theme Manager are not needed |
 | Workspace | The layer with `gui: true`, UI and Theme Manager |
 
+The factories, besides `composeProject` (§3):
+
+```ts
+import type { ConfigurationSettingDeclaration } from '@nuxt-layers/configuration/contracts'
+import type { PermissionDefinition } from '@nuxt-layers/authorisation'
+import type { ReportSource } from '@nuxt-layers/reporting/contracts'
+import type { SearchSourceProvider } from '@nuxt-layers/search/server'
+
+export declare function migrateProject(options: { pool: SqlPool }): Promise<{ version: number; applied: readonly string[] }>
+export declare function createProjectHttpHandler<E>(project: ProjectComposition<E>):
+  (event: E, request: { method: string; path: string; query: Readonly<Record<string, string | readonly string[]>>
+    headers: Readonly<Record<string, string>>; body?: string }) =>
+    Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }>
+export declare function createProjectClient(options: { baseUrl: string; fetch?: typeof fetch }): ProjectClient
+export declare function createProjectReportSource<E>(project: ProjectComposition<E>): ReportSource
+export declare function createProjectSearchSource<E>(project: ProjectComposition<E>): SearchSourceProvider
+export declare const projectSettingDeclarations: readonly ConfigurationSettingDeclaration[]
+export declare const projectPermissions: readonly PermissionDefinition[]
+export declare function provideProject<E>(project: ProjectComposition<E>): void     // Nuxt server
+export declare function useProject<E>(): ProjectComposition<E>                      // Nuxt server
+export declare class ProjectCompositionError extends Error {
+  code: 'MISSING_PROVIDER' | 'INVALID_PROVIDER' | 'MISSING_FEATURE_PROVIDER' | 'SUBSTITUTE_REFUSED'
+    | 'SCHEMA_INCOMPATIBLE' | 'RUNTIME_ROLE_MISMATCH' | 'INVALID_SETTINGS'
+}
+```
+
 `composeProject` rejects with `ProjectCompositionError`, without starting, when a required option is missing (`MISSING_PROVIDER`), a provider lacks a function (`INVALID_PROVIDER`), a selected feature has no provider (`MISSING_FEATURE_PROVIDER`), a test substitute is offered in operation (`SUBSTITUTE_REFUSED`), the schema is absent or incompatible (`SCHEMA_INCOMPATIBLE`), the runtime identity owns the schema (`RUNTIME_ROLE_MISMATCH`) or a setting is invalid (`INVALID_SETTINGS`). The message names the option, never a value.
 
 ## 2. Settings
@@ -95,7 +121,8 @@ import type { ClockPort } from '@nuxt-layers/clock/core'
 import type { getConfiguration } from '@nuxt-layers/configuration'
 import type { PolicyService } from '@nuxt-layers/policy'
 import type { Audit } from '@nuxt-layers/audit'
-import type { WorkflowService } from '@nuxt-layers/workflow'
+import type { WorkflowService, SourceBindingRegistration } from '@nuxt-layers/workflow'
+import type { MqService } from '@nuxt-layers/message-queue/server'
 import type { ProcessOperations } from '@nuxt-layers/process'
 import type { AccountingService } from '@nuxt-layers/accounting/server'
 import type { V1 as NotificationsV1 } from '@nuxt-layers/notifications'
@@ -120,7 +147,8 @@ export interface ProjectCompositionOptions<E> {
   audit: Pick<Audit<E>, 'submit' | 'reconcileReceipt'>
   workload: (operation: ServerOnlyOperation) => Promise<E>   // trusted context for Project's own background work
 
-  procedures?: Pick<WorkflowService<E>, 'getOutcome'>
+  procedures?: Pick<WorkflowService<E>, 'requestApproval' | 'getOutcome' | 'withdrawCase'>
+  procedureRoutes?: readonly ProjectProcedureRoute[]     // required with procedures (§3.3)
   processes?: ProcessConsumer<E>
   accounting?: Pick<AccountingService,
     'reserveBudget' | 'getCommitment' | 'listBudgets' | 'listRates' | 'queryFinancialReport'>
@@ -128,7 +156,7 @@ export interface ProjectCompositionOptions<E> {
   logging?: Pick<LoggingService, 'submit'>
   sources?: readonly ProjectSourceReader<E>[]
   protection?: ProjectProtectionPort<E>
-  events?: ProjectEventSink
+  events?: Pick<MqService<E>, 'handoff' | 'reconcileCustody'>
   signals?: ProjectSignalSink
   features?: readonly ProjectFeature[]     // selected gated features; each then requires its provider
 }
@@ -154,14 +182,32 @@ export interface SourceReading {
   effortMinutes?: number                       // Task effort or approved time, labelled by owner
 }
 
-/** Project-owned consumer port over Privacy and Legal Compliance facts. */
+/** Project-owned consumer port over Privacy and Legal Compliance (§3.4). */
 export interface ProjectProtectionPort<E> {
   check(context: E, input: { resource: ResourceRef; scope: ProjectScope
     action: 'disclose' | 'change' | 'dispose'; purpose: string; correlationId: string }):
-    Promise<{ outcome: 'clear' | 'restricted' | 'held' | 'unknown'; reference?: string; validUntil?: Instant }>
+    Promise<{ outcome: 'clear' | 'restricted' | 'held' | 'unknown'; constraintRevision?: string
+      dispositionAuthority?: Ref; validUntil?: Instant }>
+  reserveDisposition(context: E, binding: DispositionBinding): Promise<ReservationAnswer>
+  admitDisposition(context: E, input: { reservationId: string; binding: DispositionBinding }):
+    Promise<ReservationAnswer>
+  cancelDisposition(context: E, input: { reservationId: string; binding: DispositionBinding }):
+    Promise<ReservationAnswer>
+  recordDispositionReceipt(context: E, input: { reservationId: string; binding: DispositionBinding
+    outcome: 'committed' | 'refused' | 'unknown' }): Promise<{ state: 'recorded' | 'duplicate' | 'gap' | 'unknown' }>
 }
-export interface ProjectEventSink {
-  publish(event: ProjectEvent): Promise<'accepted' | 'rejected' | 'uncertain'>   // handoff only
+export interface DispositionBinding {
+  target: Ref; targetRevision: string; constraintRevision: string; dispositionAuthority: Ref
+  fenceId: string; action: 'archive' | 'correct' | 'erase'; requestId: string
+}
+export type ReservationAnswer =
+  | { status: 'verified'; reservationId: string; expiresAt: Instant
+      state: 'prepared' | 'admitted' | 'completed' | 'cancelled' | 'expired' | 'uncertain' }
+  | { status: 'restricted' | 'unknown' | 'unavailable'; code: string }
+export interface ProjectProcedureRoute {
+  id: string                        // procedure ID declared in project.governed-operation
+  route: Ref                        // active Workflow route: owner 'workflow', id = routeId, revision = version
+  mandatoryStages: readonly string[]
 }
 export interface ProjectSignalSink {
   metric(name: string, value: number, labels: Readonly<Record<string, string>>): void   // never throws
@@ -194,7 +240,7 @@ A host that selects Scheduler registers `tasks` through Scheduler's own contract
 | Clock | `ClockPort.now`; the Clock package's zone functions | `project.clock.unavailable` for time-sensitive changes; deadline status `unknown` |
 | UUID Generator | `generateUuid` (package dependency; see *UUID Generator dependency binding*) | Refuse creation |
 | Configuration | `getConfiguration`, setting declarations | Refuse affected changes |
-| Policy | Definition `project.governed-operation`; evaluate and qualify | Refuse (fail closed) |
+| Policy | Definition `project.governed-operation` (§3.3); evaluate and qualify | Refuse (fail closed) |
 | Audit | `submit`, `reconcileReceipt`; source `project` | Governed effects stay pending (§5.6) |
 | Error Normalisation | `normaliseError` with `PROJECT_ERRORS` (package dependency) | Safe `project.operation.failed` |
 | PostgreSQL | Schema `project` | Refuse readiness |
@@ -207,21 +253,57 @@ Absence disables exactly the named behaviour. Nothing else changes.
 
 | Option | Provider and operation used | Absent | Selected but failing |
 |---|---|---|---|
-| `procedures` | Workflow `getOutcome`; only `valid` qualification with `approved` disposition counts | Native independent approval applies; if Policy requires a procedure, the change is held | Hold the gated action |
+| `procedures` | Workflow `requestApproval`, `getOutcome`, `withdrawCase` (§3.3) | Native independent approval applies; if Policy requires a procedure, the change is held | Hold the gated action |
 | `processes` | Process operations (see *Process outcome consumption*) | Native operation; a required gate holds | Pending or unknown; reconcile |
 | `accounting` | Budget reservation, budgets, rates, actuals | Planned budget only; actuals and variance unknown; `requestAllocation` refused with `project.source.unavailable`; a funding gate holds | Funding pending; never retried blind |
 | `notifications` | `submitNotice` for reminders | Deadlines shown in the workspace only | Retried per §5.6; never changes state |
 | `sources` reader `task` | Task progress, completion, verification, effort | References stay informational; progress is self-reported | `unavailable` or `stale` |
 | `sources` reader `time-attendance` | Approved time statements | Approved effort unknown | `unavailable` |
 | `sources` reader `storage`, `publisher` | Delivery availability, publication revision | Reference shown as unavailable; nothing copied | `unavailable` |
-| `sources` reader `integrations` | Synchronised external observations | Native import and workspace only | `unavailable` |
-| `protection` | Privacy restrictions, Legal Compliance holds | No external restriction is assumed; features `privacy` or `legal-holds` require it | `unknown` blocks affected disclosure, change or disposal |
-| `events` | Message handoff | Events stay in the outbox for later delivery | Pending until accepted |
+| `protection` | Privacy restrictions and retention, Legal Compliance holds and disposition reservations (§3.4) | No external restriction is assumed; features `privacy` or `legal-holds` require it | `unknown` blocks affected disclosure, change or disposal |
+| `events` | Message Queue `handoff`, `reconcileCustody`; Project implements the source claim port | Events stay in the outbox for later delivery | Pending until custody is accepted |
 | `logging`, `signals` | Diagnostics, metrics | No diagnostics | No effect on outcomes |
 
 Theme Manager and UI are required only for the workspace. Help, Reporting and Search consume Project contributions; Project never calls them.
 
-`sources`, `protection`, `events` and `signals` are Project-owned ports, not claims about another artefact's interface. §11.5 records which still need a published provider facet.
+Integrations delivers synchronised observations to `ingestObservation` under a registered workload; Project has no reader for it.
+
+`sources`, `protection` and `signals` are Project-owned receiving ports. The host adapts them from each provider's published operations (§3.4); an adapter maps vocabulary only, decides nothing and passes every failure through.
+
+### 3.3 Governed procedures
+
+Project declares the Policy definition `project.governed-operation`, version 1, with facts `operation`, `state`, `amount`, `currency`, `evidence-status` and `role`, source operations equal to the mutating operation names of §4.3, and one procedure per `procedureRoutes` entry, whose string-list parameter `mandatory-stages` names the stages. When an evaluation returns `requiredProcedures`, Project opens the cases itself:
+
+1. It commits the request without effect: a proposal for baseline, closure, cancellation, reopening and milestone submission, otherwise a `pending` receipt. The receipt has `pendingOn: ['procedure']`.
+2. For each distinct required route it calls `requestApproval` with the workload identity and a `governed` admission: `requestId` is the originating `commandId`, `action` is `project.<operation>`, `subject` is the exact resource and revision, `evaluation` and `requirements` are Project records, and `binding.digest` is `sha256-v1` over Workflow's canonical source bytes of `{operation, subject, facts}`. Participants are the requester and the beneficiary and affected accountable subjects. One `commandId` is allocated and stored per request and route before the first call, so a retry never opens a second case. Workflow scopes are installation or tenant: a project's tenant scope maps to the tenant, with `ownerGroupId` where a group owns it; where the scope cannot be mapped without widening it, a required procedure holds the change.
+3. A decision, or for other operations the reconciliation task, calls `getOutcome` with the same binding. Only `valid` qualification with `approved` disposition for every required route counts. Project rechecks authority, revision and policy, then commits. `rejected`, `expired`, `withdrawn` or `cancelled` refuses the request; `invalid`, `pending`, `contested` or `unavailable` holds it.
+4. Superseding or withdrawing the request calls `withdrawCase`.
+
+A required procedure adds to the independent `project:approve` decision where one exists; it never replaces it.
+
+```ts
+export declare function createProjectProcedureSource<E>(options: {
+  installationId: string; database: SqlPool; workloadId: string
+  policy: Pick<PolicyService<E>, 'qualifyEvaluation'>
+  workload: ProjectCompositionOptions<E>['workload']
+}): SourceBindingRegistration        // owner 'project'; pass it to Workflow's `sources`
+```
+
+It is read-only, uses only Project's database and Policy, and never depends on Workflow or `composeProject`, so the host composes it first. It answers `confirmed`, with policy revisions, provenance, `validUntil` and the requirements (`requirementId` from the Policy requirement, `revision` from the definition, `route` and `mandatoryStages` from the entry) only while the request, revision and evaluation are unchanged; otherwise `withdrawn` or `replace` transitions, `not-required`, `invalid` or `unavailable`. The host grants the workload Workflow's case request and outcome read permissions.
+
+### 3.4 Binding the receiving ports
+
+| Port member | Published or designed provider operation | Mapping |
+|---|---|---|
+| `sources` `task` | Task design `getTaskSummaries`, `getTask` (permission to view tasks) | State, qualification and progress; omitted or unauthorised IDs are `unavailable`; a withdrawn or contested outcome is never `accepted` or `completed` |
+| `sources` `time-attendance` | Time and Attendance design `getApprovedTimeStatement` | Approved minutes and statement revision; superseded is `stale` |
+| `sources` `storage` | Storage `head` | Present and eligible is `current`; anything else `unavailable`; no bytes are read |
+| `sources` `publisher` | Publisher `getPublishedDocument` for the viewer | A rendered document is `current` with its revision; `null` is `unavailable` |
+| `protection.check` | Privacy `resolveDisclosure`, `resolveRetention`; Legal Compliance `getQualifiedConstraints`, `listHolds` | The most restrictive answer wins; an active hold is `held`; anything not positively permitted or not applicable is `unknown` or `restricted` |
+| `protection` disposition members | Legal Compliance `reserveDisposition`, `admitDisposition`, `cancelDisposition`, `recordDispositionReceipt` | Members carry unchanged; `rejected` authority or hold is `restricted`, a rejected receipt is `gap` |
+| `signals.metric` | Observability signal intake | Name, value and tenant-free labels |
+
+Task and Time and Attendance publish no contract signature for these operations yet, so their adapters are written when they do. Until then a host leaves the reader unbound, and a substitute reader implements `ProjectSourceReader` exactly.
 
 ## 4. Client and server functions
 
@@ -419,6 +501,8 @@ export interface Proposal {
   subjectRevision: number; status: 'submitted' | 'approved' | 'rejected' | 'returned' | 'superseded'
   proposerRef?: SubjectRef; submittedAt: Instant
   required: 'independent-approval' | 'procedure'
+  procedures: readonly { route: Ref; case?: Ref
+    status: 'required' | 'pending' | 'approved' | 'refused' | 'unknown' }[]
   readiness: 'actionable' | 'blocked' | 'held' | 'decided'
 }
 ```
@@ -761,7 +845,7 @@ Any other transition returns `project.state.invalid`. `archived` allows only exp
 - **Charter.** `editCharter` changes draft projects only. Later charter changes travel in `savePlan` and are approved with the plan.
 - **Forecasts** need a current baseline in `active` or `paused`, never amend it and may overrun it (flagged).
 - **Milestones** need `active` state and the current baseline. `planned` → `submitted` needs evidence meeting the criteria and every blocking dependency satisfied. `submitted` → `accepted` or `rejected`; a rejected milestone may be resubmitted. `waive` applies to a planned, submitted or rejected milestone and needs its own reason, independent approval and applicable policy. `withdraw` returns a submitted, accepted or waived milestone to `planned`. Withdrawing a decision records a `correction` that links the original; dependent acceptance is marked for review.
-- **Independent decisions** need a different accountable subject from the proposer (`project.approval.required` otherwise). Where Policy requires a procedure, the decision also needs a valid Workflow outcome bound to the actor, operation, exact resource revision and policy; a stale, altered or unknown outcome never satisfies it.
+- **Independent decisions** need a different accountable subject from the proposer (`project.approval.required` otherwise). Where Policy requires a procedure, the decision also needs the qualified outcome of §3.3; `procedureRef`, when given, must be one of the request's cases. A stale, altered or unknown outcome never satisfies it.
 - **Roles** describe duties and grant nothing. A sponsor is required from proposal onwards.
 - **Register.** Allowed in `draft`, `approved`, `active` and `paused`. Closing needs a disposition; reopening needs a reason. A risk that materialises links a separately saved issue.
 - **Source changes.** Withdrawn or conflicting evidence never rewrites history. It sets `reviewRequired`, and a closure cannot be presented as currently certified.
@@ -815,6 +899,7 @@ Text is plain: no markup is interpreted and no URL is fetched or executed. Unkno
 - External calls time out after 5 s. Cancellation before commit changes nothing; after commit it has no effect.
 - Background work claims bounded batches with leases. Transient failures back off from 5 s to 15 min for up to 24 h, then surface for an operator. Required evidence is never dropped. Occurrences are deduplicated by identity; missed reminders coalesce into one; reminders for closed, cancelled or superseded plans do nothing.
 - After a restore, receipts, source revisions, the outbox and Audit are reconciled before affected writes resume. Recovery objective 4 h; recovery point at most 15 min.
+- Custodial disposal under `legal-holds`: fence the target, obtain a current disposition authority from `check`, `reserveDisposition`, `admitDisposition` immediately before the irreversible step, act within `expiresAt`, then `recordDispositionReceipt`. An expired, mismatched or unadmitted reservation refuses the deletion. An unknown receipt is reconciled under the same reservation; no second deletion is issued to resolve it.
 - Project caches only request-scoped authorised projections.
 
 ### 5.7 Performance
@@ -881,10 +966,58 @@ With `gui: true` the layer adds these pages under `basePath`; the operations rou
 | `/{projectId}/history` | History and closure | `project.history`, `project.history.closure` |
 | `/operations` | Operations | `project.operations` |
 
-`project.error` is the help context of an error state. The workspace performs only the operations in §4.3, with the permissions of §6, and offers every one a person can call. Screen content, layout, visualisations and interaction states are those of the Presentation section of the Project conceptual design (RESOURCES entry *Project conceptual design*), which is part of the acceptance of this contract.
+`project.error` is the help context of an error state. The workspace performs only the operations of §4.3, with the permissions of §6, and offers every one a person can call. Unauthorised destinations are omitted without revealing that they exist, and a direct link is checked again.
+
+### 7.1 Composition
+
+The host owns the shell, branding, mount and caller context. Each screen reads top to bottom as: scope breadcrumb, project code and name, state and as-of; one local navigation strip (Overview, Plan, Governance, Finance, Evidence, History; Projects and Programmes and portfolios on the dashboard); a toolbar with the heading, one primary action, filters, view switch and overflow; then the main work area with secondary panels for evidence, explanation and history. Destructive and decision actions sit apart from routine editing. Selecting a row, milestone or node opens a labelled detail panel beside the work, or a detail view when narrow, and returning restores scroll, selection, expansion, filters and focus. Modal dialogues are used only for consequential confirmation and name the effect, reason, resource and revision. Layout follows the container: two columns when wide, one with collapsible detail when medium, stacked with a labelled section selector when narrow, with no action lost.
+
+### 7.2 Screen content
+
+| Screen | Content | Actions |
+|---|---|---|
+| Projects | Scope, search, state, grouping, owner and date filters, sort; table and card views with the same facts: name, code, dates, owner, state, milestone counts, progress coverage, risk and approval attention, review required, page range and freshness | Create, import, open |
+| Programmes and portfolios | Expandable grouping outline, member comparison table, baseline and forecast date bars on one scale, milestone state and coverage; counts are of returned, visible members only | Edit grouping; add or end membership after previewing both revisions. Removal never reads as deletion |
+| Overview | Objective, state, baseline and revision; next actionable gate, upcoming and overdue milestones, progress by provenance; charter, date variance, source qualification, roles | Edit draft charter, set roles, activate, change state, delete draft, decide cancellation |
+| Plan | Deliverable outline beside a timeline, with outline or table and dependency graph views; revision selector marking baseline, forecast and proposal; inspector for deliverables, milestones, criteria, needs and links | Edit draft, save, submit, save forecast, compare, decide |
+| Governance | Approval queue (kind, revision, proposer, submitted, readiness, required procedure, outcome); milestone inspector (criteria, blockers, evidence coverage, provenance); register table with risk matrix | Save register item, record progress, submit and decide milestones, decide proposals |
+| Finance | Currency and period selectors; comparison chart and exact-value table of plan, forecast, actual, commitment and variance; assumptions, source receipts, funding status | Edit plan or forecast amounts; request allocation |
+| Evidence | Filters by category, milestone, source, date, verification and availability; list or cards with title, type, association, revision, as-of; detail with provenance and the `source-preview` slot | Link from the `source-picker` slot with criterion and category; unlink |
+| History and closure | Ordered revisions and decisions with actor, state, time, corrections and source links; version comparison; each outstanding closure gate | Request and decide closure, propose and decide reopening, export with revision, format and field preview |
+| Operations | Redacted health, readiness, source availability, pending and outbox counts and ages | Reconcile a source; view or withdraw own receipts; link to Configuration |
+
+### 7.3 Visualisations
+
+- **Progress** shows one track per named class with value, coverage and as-of. Classes are never stacked or merged into one percentage; unweighted plans show accepted, waived and outstanding counts. State, overdue mandatory milestones, high or critical risks and pending decisions are separate indicators; there is no composite health score. Unknown sorts last with a label. Aggregates come from `getReportSource` with `project.report:view`; page totals are labelled as page totals.
+- **Timeline** keeps row labels frozen and aligned with bars; deliverables are bars, milestones diamonds, blocking and advisory links differ by line style and label; baseline and forecast bars are distinct; today and deadline markers name the zone. Zoom by day, week, month or quarter, previous and next range and fit change the view only. Undated items are listed apart. Hidden endpoints reveal nothing. Critical path is emphasised only when `complete`.
+- **Plan editing** stages changes locally until Save draft. Reparenting, removal and linking validate first and list affected visible references. Dragging is optional; every change is possible through labelled date, parent and dependency fields. Nothing cascades or reschedules automatically. A baseline cannot be edited. Multi-selection edits parent, date or category through one previewed `savePlan`.
+- **Comparison** aligns prior and proposed rows and labels added, removed and changed fields, dates, dependency direction and permitted money.
+- **Risk matrix** is likelihood by severity, counting visible open and in-treatment risks, with unclassified listed apart and no score. A cell filters the register; the table gives the same information.
+- **Finance charts** use one currency and period on a zero-based scale. Missing actuals are a labelled gap, never zero. Commitments are a separate series.
+- **Approval inspector** shows scope and impact, then the frozen difference and evidence, then only the authorised decision buttons. A reason is required and each item is decided alone.
+
+### 7.4 Flows and states
+
+Creation steps through identity (scope, code, name, zone), objective, scope and criteria, sponsor and review, and may stop at an incomplete draft. Saving a draft is visibly different from submitting a baseline, and nothing implies activation, funding or access. Leaving unsaved changes offers stay, discard or save.
+
+| Condition | Presentation |
+|---|---|
+| Loading or filter change | Stable skeleton, no invented counts, late responses ignored |
+| Empty | Say what is absent and offer the next permitted action or filter reset; never used for denied or unavailable |
+| Partial, stale or unavailable | Keep permitted local information with as-of and missing coverage; offer refresh or reconciliation |
+| Validation | Message beside the labelled field, summary, focus on the first error, input kept |
+| Denied, missing or revoked | Non-disclosing result, remove content and actions, return to an authorised scope |
+| Revision conflict | Compare current with staged changes; reload and reapply deliberately |
+| Held for decision, procedure or audit | Show submitted as distinct from effective, with the outstanding requirement |
+| Pending or uncertain | Block a duplicate submit, show the command reference, check with `getCommand`, withdraw only before commit |
+| Refused | Safe reason; retry offered only where meaningful; form state kept |
+| Committed | Confirm the actual revision, refresh, announce and offer the next action |
+
+### 7.5 Appearance and access
 
 - Widths 320 to 1920 CSS pixels; WCAG 2.2 AA; full keyboard and touch use; no drag-only, hover-only or colour-only action. Every chart and graph has an equivalent table or outline.
-- Only Theme Manager semantic roles. Severity low, medium, high and critical use success, info, warning and error, always with words.
+- Visible focus, semantic tables with sort state, a tree that announces level and expansion, Escape to close non-destructive menus, explicit Save and Cancel; Ctrl or Cmd with S may save a focused draft and never submits or approves. Reduced motion and forced colours are respected. Locale, time zone and currency formatting follow the host; right-to-left and text expansion reflow.
+- Only Theme Manager semantic roles. Status always has words and a symbol: draft or inactive neutral, active informational, awaiting decision attention, overdue, partial or stale warning, critical or refused error, accepted or completed success. Severity low, medium, high and critical use success, info, warning and error, always with words.
 - A change of account, tenant, organisation, scope, authority or project cancels in-flight requests and clears protected local state. Protected drafts are not kept in browser storage.
 - A disabled or hidden control is assistance, not security.
 - Message keys: `project.screen.<screen>.<label>`, `project.action.<operation>`, `project.state.<state>`, `project.field.<model>.<field>`, `project.validation.<rule>`, `project.status.<qualification>`, `project.errors.<subject>.<reason>`, `project.help.<context>`, `project.chart.<view>.<label>`, `project.accessibility.<interaction>`, `project.empty.<view>`. `en-GB` is complete and is the fallback.
@@ -918,7 +1051,7 @@ export interface ProjectEvent {
 }
 ```
 
-An event states a committed fact; refused requests produce none. `ProjectBaselineRejected` covers reject and return (`changed` includes `returned`). Events carry no text, amounts, personal data or source content. Delivery is at least once and may be reordered; order is per project revision. Deduplicate by `eventId`, then reread through an authorised query; a gap needs a refresh. Receiving an event grants nothing. Project ignores events it caused. A sink receipt confirms handoff only.
+An event states a committed fact; refused requests produce none. `ProjectBaselineRejected` covers reject and return (`changed` includes `returned`). Events carry no text, amounts, personal data or source content. Delivery is at least once and may be reordered; order is per project revision. Deduplicate by `eventId`, then reread through an authorised query; a gap needs a refresh. Receiving an event grants nothing. Project ignores events it caused. Message Queue custody confirms handoff only; `project.outbox` reconciles unknown custody with the identical claim.
 
 ### 8.2 Audit, diagnostics and metrics
 
@@ -1047,20 +1180,15 @@ An implementation is accepted against this contract when independent evidence sh
 
 No such evidence exists yet.
 
-### 11.5 Open reconciliation
+### 11.5 Dependencies on other owners
 
-These do not block implementing or mocking this contract. Each optional behaviour stays unavailable in a real host until the named facet or adapter exists.
+Everything Project itself defines is settled here. These depend on another owner and affect only the named optional behaviour; the core and every substitute are unaffected.
 
-| Item | Current position | Needed |
+| Item | Position | Outstanding |
 |---|---|---|
-| Task source reader | Task publishes no Project-facing progress or verification facet | Task publishes a facet or contributes a `ProjectSourceReader` |
-| Time and Attendance reader | No public contract; the design names an approved time statement query | Publish its contract and facet |
-| Storage, Publisher and Integrations readers | No `ProjectSourceReader` contribution published | Each owner publishes an adapter, or Project adopts their facet by a compatible addition |
-| Privacy and Legal Compliance `protection` | Project-owned port | Confirm the mapping to their published restriction, hold and disposition operations |
-| Message Queue handoff | Project-owned sink | Publish the adapter for Message Queue custody |
-| Accounting reservation | Uses published `reserveBudget` and `getCommitment` | Accounting records Project as a consumer of these operations |
-| Workflow case | Uses published `getOutcome` | Confirm how a case for a Project decision is requested by the host or a person |
-| Reporting and Search | Project supplies their published source shapes | Verify at implementation against the accepted versions |
+| Task and Time and Attendance readers | Port and mapping defined (§3.4) from their conceptual designs | Their published signatures |
+| Accounting reservation | Uses published `reserveBudget` and `getCommitment`; recorded in the Accounting conceptual design | Accounting's contract consumer table |
+| Provider acceptance | Bindings written against published target contracts | Verification with each accepted provider version |
 
 ## UUID Generator dependency binding
 

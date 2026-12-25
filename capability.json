@@ -22,6 +22,7 @@
         "project-source",
         "project-report-source",
         "project-search-source",
+        "project-procedure-evidence",
         "project-events",
         "project-http",
         "project-errors",
@@ -108,9 +109,10 @@
       "contractVersion": "1",
       "optional": true,
       "interfaces": [
+        "approval-case",
         "approval-outcome"
       ],
-      "purpose": "Operation-bound procedure completion. Absent: Hold procedure-gated changes; native review for ungated changes."
+      "purpose": "Open policy-required cases and read the qualified outcome. Absent: hold procedure-gated changes; native review for ungated changes."
     },
     {
       "capability": "Task",
@@ -316,7 +318,7 @@
     {
       "port": "procedures",
       "optional": true,
-      "purpose": "Workflow outcome."
+      "purpose": "Workflow cases and outcomes."
     },
     {
       "port": "processes",
@@ -346,21 +348,26 @@
     {
       "port": "protection",
       "optional": true,
-      "purpose": "Privacy restrictions and legal holds."
+      "purpose": "Privacy restrictions, legal holds and disposition reservations."
     },
     {
       "port": "events",
       "optional": true,
-      "purpose": "Event handoff."
+      "purpose": "Message Queue custody handoff."
     },
     {
       "port": "signals",
       "optional": true,
       "purpose": "Metrics."
+    },
+    {
+      "port": "procedureRoutes",
+      "optional": true,
+      "purpose": "Workflow routes for required procedures."
     }
   ],
   "integration": {
     "composition": "composeProject",
-    "status": "Target contract; no implementation. Open reconciliation is listed in CONTRACT.md."
+    "status": "Target contract; no implementation. Dependencies on other owners are listed in CONTRACT.md."
   }
 }
