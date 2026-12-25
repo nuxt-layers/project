@@ -1,0 +1,366 @@
+{
+  "schemaVersion": "1",
+  "name": "@nuxt-layers/project",
+  "version": "0.1.0-target",
+  "classification": "platform",
+  "status": "target-contract",
+  "provides": [
+    {
+      "capability": "Project",
+      "contractVersion": "1",
+      "interfaces": [
+        "project-charter",
+        "project-baseline",
+        "milestone-acceptance",
+        "project-risk",
+        "project-closure",
+        "project-query",
+        "project-governance",
+        "project-evidence",
+        "project-finance",
+        "project-portability",
+        "project-source",
+        "project-report-source",
+        "project-search-source",
+        "project-events",
+        "project-http",
+        "project-errors",
+        "project-settings",
+        "project-maintenance",
+        "project-disposition",
+        "project-health",
+        "project-composition",
+        "project-presentation",
+        "help-resources",
+        "internationalisation-resources"
+      ]
+    }
+  ],
+  "requires": [
+    {
+      "capability": "IamIntegration",
+      "contractVersion": "1",
+      "optional": false,
+      "interfaces": [
+        "caller-resolution",
+        "access-decision-port"
+      ],
+      "purpose": "Trusted caller and assurance. Current action/resource authority."
+    },
+    {
+      "capability": "Clock",
+      "contractVersion": "1",
+      "optional": false,
+      "interfaces": [
+        "current-time",
+        "time-zone-interpretation"
+      ],
+      "purpose": "Qualified effective time. Validate project zone and temporal boundaries."
+    },
+    {
+      "capability": "UUIDGenerator",
+      "contractVersion": "1",
+      "optional": false,
+      "interfaces": [
+        "generate-uuid"
+      ],
+      "purpose": "Stable owned identifiers."
+    },
+    {
+      "capability": "Configuration",
+      "contractVersion": "2",
+      "optional": false,
+      "interfaces": [
+        "setting-declaration",
+        "effective-settings"
+      ],
+      "purpose": "Declare Project settings. Effective validated scoped settings."
+    },
+    {
+      "capability": "Policy",
+      "contractVersion": "1",
+      "optional": false,
+      "interfaces": [
+        "policy-evaluation"
+      ],
+      "purpose": "Entitlement, governing rules and required procedure."
+    },
+    {
+      "capability": "Audit",
+      "contractVersion": "1",
+      "optional": false,
+      "interfaces": [
+        "evidence-intake"
+      ],
+      "purpose": "Independent accountable custody."
+    },
+    {
+      "capability": "ErrorNormalisation",
+      "contractVersion": "1",
+      "optional": false,
+      "interfaces": [
+        "normalise-error"
+      ],
+      "purpose": "Safe public error projection."
+    },
+    {
+      "capability": "Workflow",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "approval-outcome"
+      ],
+      "purpose": "Operation-bound procedure completion. Absent: Hold procedure-gated changes; native review for ungated changes."
+    },
+    {
+      "capability": "Task",
+      "contractVersion": null,
+      "contractStatus": "unpublished",
+      "optional": true,
+      "interfaces": [
+        "task-progress",
+        "task-completion",
+        "task-verification"
+      ],
+      "purpose": "Qualified linked task progress. Qualified linked completion. Qualified Task evidence. Absent: Manual self-reported progress remains. No source completion qualification. Evidence unavailable."
+    },
+    {
+      "capability": "Process",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "process-outcome"
+      ],
+      "purpose": "Qualified external process outcome. Absent: Source outcome unavailable."
+    },
+    {
+      "capability": "TimeAttendance",
+      "contractVersion": null,
+      "contractStatus": "unpublished",
+      "optional": true,
+      "interfaces": [
+        "approved-time-statement"
+      ],
+      "purpose": "Approved actual time evidence. Absent: Actual time unknown."
+    },
+    {
+      "capability": "Accounting",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "budgets-and-allocations",
+        "accounting-source"
+      ],
+      "purpose": "Funding qualification and source-owned allocations. Qualified actuals and commitments. Absent: Only project plans; hold funding-gated action. Finance actuals and variance unknown."
+    },
+    {
+      "capability": "StorageService",
+      "contractVersion": "2",
+      "optional": true,
+      "interfaces": [
+        "file-delivery"
+      ],
+      "purpose": "Authorised source evidence delivery. Absent: No preview or delivery."
+    },
+    {
+      "capability": "PublisherService",
+      "contractVersion": "2",
+      "optional": true,
+      "interfaces": [
+        "publication-query"
+      ],
+      "purpose": "Qualified published revision. Absent: Unavailable source reference."
+    },
+    {
+      "capability": "IntegrationsService",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "synchronisation",
+        "provider-operation"
+      ],
+      "purpose": "External source synchronisation. Provider-qualified operation receipts. Absent: Native operation and import remain. External provider operations unavailable."
+    },
+    {
+      "capability": "Privacy",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "disclosure-constraint",
+        "retention-coordination"
+      ],
+      "purpose": "Qualified disclosure restriction. Qualified retention or restriction instruction. Absent: Refuse affected access where mandatory. Hold affected disposal."
+    },
+    {
+      "capability": "LegalCompliance",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "qualified-constraint",
+        "hold-instruction"
+      ],
+      "purpose": "Qualified applicable legal constraint. Qualified hold/release. Absent: Hold affected change if mandatory. No disposal with unknown required constraint."
+    },
+    {
+      "capability": "MessageQueue",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "message-handoff"
+      ],
+      "purpose": "Distributed event delivery. Absent: Durable outbox retained."
+    },
+    {
+      "capability": "Scheduler",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "schedule-registration",
+        "execution-reconciliation"
+      ],
+      "purpose": "Deferred reminders and maintenance dispatch. Qualify scheduler execution. Absent: Derived deadline views and operator maintenance remain. Operator reconciles pending Project work."
+    },
+    {
+      "capability": "Notifications",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "notice-intake"
+      ],
+      "purpose": "Authorised deadline notifications. Absent: Dashboard deadlines remain."
+    },
+    {
+      "capability": "Logging",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "diagnostic-intake"
+      ],
+      "purpose": "Sanitised diagnostics. Absent: Local outcome unaffected."
+    },
+    {
+      "capability": "Observability",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "signal-intake"
+      ],
+      "purpose": "Scope-neutral metrics. Absent: Local outcome unaffected."
+    },
+    {
+      "capability": "SemanticPresentationTheme",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "effective-theme"
+      ],
+      "purpose": "Shared visual tokens for selected GUI. Absent: GUI disabled; headless remains."
+    },
+    {
+      "capability": "UI",
+      "contractVersion": "1",
+      "optional": true,
+      "interfaces": [
+        "component-library"
+      ],
+      "purpose": "Shared UI for selected GUI. Absent: GUI disabled; headless remains."
+    }
+  ],
+  "publicExports": [
+    ".",
+    "./server",
+    "./contracts",
+    "./client",
+    "./migrate",
+    "./messages",
+    "./report-source",
+    "./search-source",
+    "./testing"
+  ],
+  "ports": [
+    {
+      "port": "database",
+      "optional": false,
+      "purpose": "PostgreSQL pool for the project schema."
+    },
+    {
+      "port": "iam",
+      "optional": false,
+      "purpose": "Scoped caller and access decision."
+    },
+    {
+      "port": "clock",
+      "optional": false,
+      "purpose": "Current time."
+    },
+    {
+      "port": "configuration",
+      "optional": false,
+      "purpose": "Effective settings."
+    },
+    {
+      "port": "policy",
+      "optional": false,
+      "purpose": "Policy evaluation."
+    },
+    {
+      "port": "audit",
+      "optional": false,
+      "purpose": "Evidence custody."
+    },
+    {
+      "port": "workload",
+      "optional": false,
+      "purpose": "Trusted context for background work."
+    },
+    {
+      "port": "procedures",
+      "optional": true,
+      "purpose": "Workflow outcome."
+    },
+    {
+      "port": "processes",
+      "optional": true,
+      "purpose": "Process outcome."
+    },
+    {
+      "port": "accounting",
+      "optional": true,
+      "purpose": "Funding and actuals."
+    },
+    {
+      "port": "notifications",
+      "optional": true,
+      "purpose": "Reminder notices."
+    },
+    {
+      "port": "logging",
+      "optional": true,
+      "purpose": "Diagnostics."
+    },
+    {
+      "port": "sources",
+      "optional": true,
+      "purpose": "Read-only source readers."
+    },
+    {
+      "port": "protection",
+      "optional": true,
+      "purpose": "Privacy restrictions and legal holds."
+    },
+    {
+      "port": "events",
+      "optional": true,
+      "purpose": "Event handoff."
+    },
+    {
+      "port": "signals",
+      "optional": true,
+      "purpose": "Metrics."
+    }
+  ],
+  "integration": {
+    "composition": "composeProject",
+    "status": "Target contract; no implementation. Open reconciliation is listed in CONTRACT.md."
+  }
+}

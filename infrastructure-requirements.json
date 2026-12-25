@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "artefact": "project",
+  "requirements": [
+    {
+      "id": "owner-postgresql",
+      "kind": "postgresql",
+      "port": "database",
+      "contract": "CONTRACT.md",
+      "compatibility": "Application PostgreSQL 18; pg-compatible pool; owner-scoped project schema with separate migration and runtime identities; transactions, row locking, scope isolation and durable outbox; encrypted transport and at rest; point-in-time restore with recovery point at most 15 minutes and recovery time at most 4 hours.",
+      "optional": false,
+      "failureBehavior": "Refuse readiness and storage-dependent operations without substitute storage; preserve committed outcomes and reconcile uncertain commands before affected writes resume."
+    }
+  ]
+}
